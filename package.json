@@ -7,6 +7,7 @@
   "scripts": {
     "summarize": "tsx --env-file=.env src/cli.ts summarize",
     "extract": "tsx --env-file=.env src/cli.ts extract",
+    "ask": "tsx --env-file=.env src/cli.ts ask",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts"
   },

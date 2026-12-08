@@ -7,6 +7,8 @@ const schema = z.object({
   // Requirement 1: configurable max tokens (output cap).
   MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(1024),
   MAX_INPUT_CHARS: z.coerce.number().int().positive().default(60_000),
+  // Most model calls one `ask` run may make. Protects the bill from a loop that never ends.
+  MAX_STEPS: z.coerce.number().int().positive().default(5),
 });
 
 export type Config = {
@@ -14,6 +16,7 @@ export type Config = {
   model: string;
   maxOutputTokens: number;
   maxInputChars: number;
+  maxSteps: number;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -28,6 +31,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     model: e.OPENROUTER_MODEL,
     maxOutputTokens: e.MAX_OUTPUT_TOKENS,
     maxInputChars: e.MAX_INPUT_CHARS,
+    maxSteps: e.MAX_STEPS,
   };
 }
 

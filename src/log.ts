@@ -19,10 +19,11 @@ function explainStopReason(reason: StopReason): string {
       return "The model declined to answer. Do not parse or trust the output.";
     case "model_context_window_exceeded":
       return "WARNING: the input plus output did not fit the model's context window. Output may be cut off.";
-    case "stop_sequence":
     case "tool_use":
+      return "The model is asking us to run a tool (normal in `ask`). The answer is not finished.";
+    case "stop_sequence":
     case "pause_turn":
-      return "UNEXPECTED: this project sets no stop sequences and no tools. Investigate.";
+      return "UNEXPECTED: this project sets no stop sequences or server tools. Investigate.";
     case null:
       return "UNEXPECTED: no stop_reason (no complete response). Investigate.";
   }
@@ -44,6 +45,9 @@ export function logRunSummary(stopReason: StopReason, usage: Usage): void {
   if (usage.cache_read_input_tokens != null) {
     lines.push(`cache_read_input_tokens:     ${usage.cache_read_input_tokens}`);
   }
+  // OpenRouter may add the price in USD to usage; it is not part of the SDK type.
+  const { cost } = usage as Usage & { cost?: unknown };
+  if (typeof cost === "number") lines.push(`cost_usd:      ${cost}`);
   // stderr so the summary never mixes into the streamed text if someone redirects stdout to a file.
   console.error(lines.join("\n"));
 }
