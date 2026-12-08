@@ -1,0 +1,115 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { loadSecUserAgent } from "../config.js";
+
+// The schema is used twice: sent to the model as JSON Schema, and used to check what it sends back.
+const inputSchema = z.strictObject({
+  ticker: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z.-]{0,9}$/)
+    .describe('Stock ticker symbol, e.g. "AAPL" for Apple. Not the company name.'),
+  metric: z.enum(["revenue"]).describe("Which figure to look up. Only revenue is supported."),
+  fiscalYear: z
+    .int()
+    .min(2009)
+    .max(2100)
+    .describe("The company's fiscal year as named in its 10-K, e.g. 2024."),
+});
+
+const { $schema: _, ...jsonSchema } = z.toJSONSchema(inputSchema);
+
+export const getXbrlFactTool: Anthropic.Tool = {
+  name: "get_xbrl_fact",
+  description:
+    "Look up one annual figure that a US public company reported to the SEC, from the XBRL data " +
+    "of its 10-K annual report. Use it whenever the answer needs a company's revenue for a given " +
+    "fiscal year; do not answer such figures from memory. Returns the value in whole US dollars " +
+    "(not thousands or millions), the period it covers and the source filing. A fiscal year can " +
+    "differ from the calendar year. Annual figures only, no quarters.",
+  input_schema: jsonSchema as Anthropic.Tool.InputSchema,
+};
+
+// Companies tag the same idea differently. "Revenues" is the total, so it goes first.
+const CONCEPTS = {
+  revenue: ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"],
+} as const;
+
+const tickersSchema = z.record(z.string(), z.object({ cik_str: z.number(), ticker: z.string() }));
+
+const entrySchema = z.object({
+  start: z.string(),
+  end: z.string(),
+  val: z.number(),
+  accn: z.string(),
+  fy: z.number().nullable(),
+  form: z.string(),
+  filed: z.string(),
+});
+
+const factsSchema = z.object({
+  entityName: z.string(),
+  facts: z.object({
+    "us-gaap": z.record(z.string(), z.object({ units: z.record(z.string(), z.array(z.unknown())) })),
+  }),
+});
+
+export type FetchJson = (url: string) => Promise<unknown>;
+
+const fetchFromSec: FetchJson = async (url) => {
+  const res = await fetch(url, {
+    headers: { "User-Agent": loadSecUserAgent() },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`SEC request failed: HTTP ${res.status} for ${url}`);
+  return res.json();
+};
+
+const isFullYear = (e: z.infer<typeof entrySchema>) => {
+  const days = (Date.parse(e.end) - Date.parse(e.start)) / 86_400_000;
+  return days > 350 && days < 380; // fiscal years are 52 or 53 weeks, or 12 months
+};
+
+export async function getXbrlFact(rawInput: unknown, fetchJson: FetchJson = fetchFromSec) {
+  const { ticker, metric, fiscalYear } = inputSchema.parse(rawInput);
+  const symbol = ticker.toUpperCase();
+
+  const tickers = tickersSchema.parse(await fetchJson("https://www.sec.gov/files/company_tickers.json"));
+  const company = Object.values(tickers).find((c) => c.ticker === symbol);
+  if (!company) throw new Error(`Unknown ticker "${symbol}": not in the SEC ticker list.`);
+
+  const cik = String(company.cik_str).padStart(10, "0");
+  const data = factsSchema.parse(
+    await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`),
+  );
+
+  for (const concept of CONCEPTS[metric]) {
+    const raw = data.facts["us-gaap"][concept]?.units["USD"] ?? [];
+    // `fy` is the year of the FILING, which also repeats earlier years for comparison.
+    // So: take that year's 10-K, keep full-year periods, pick the one that ends last.
+    const [best] = z
+      .array(z.looseObject({ form: z.string() }))
+      .parse(raw)
+      .filter((e) => e.form === "10-K" || e.form === "10-K/A")
+      .map((e) => entrySchema.parse(e))
+      .filter((e) => e.fy === fiscalYear && isFullYear(e))
+      .sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed));
+
+    if (best) {
+      return {
+        ticker: symbol,
+        entityName: data.entityName,
+        metric,
+        fiscalYear,
+        value: best.val,
+        unit: "USD",
+        concept,
+        periodStart: best.start,
+        periodEnd: best.end,
+        form: best.form,
+        filed: best.filed,
+        accessionNumber: best.accn,
+      };
+    }
+  }
+  throw new Error(`No annual ${metric} found for ${symbol} in fiscal year ${fiscalYear}.`);
+}

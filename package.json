@@ -1,0 +1,25 @@
+{
+  "name": "sec-filings-analyst",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Learning project: analyse SEC 10-K filings with an LLM (via OpenRouter).",
+  "scripts": {
+    "summarize": "tsx --env-file=.env src/cli.ts summarize",
+    "extract": "tsx --env-file=.env src/cli.ts extract",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=20.6"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
