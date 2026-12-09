@@ -34,7 +34,9 @@ export async function ask(question: string, config: Config): Promise<void> {
   } else if (result.outcome === "max_tokens") {
     console.error("FAILED: MAX_OUTPUT_TOKENS reached. The answer is cut off or missing.");
   } else if (result.toolCalls === result.toolErrors) {
-    console.error("WARNING: no tool call succeeded. Do not trust any figure in the answer.");
+    // end_turn only means the model stopped talking, not that the answer is grounded in data.
+    console.error("FAILED: no tool call succeeded. Any figure in the answer is unverified (likely from memory).");
+    process.exitCode = 1;
   }
   if (result.outcome !== "end_turn") process.exitCode = 1;
 }

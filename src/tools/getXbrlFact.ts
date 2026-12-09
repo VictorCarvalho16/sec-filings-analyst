@@ -82,34 +82,41 @@ export async function getXbrlFact(rawInput: unknown, fetchJson: FetchJson = fetc
     await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`),
   );
 
-  for (const concept of CONCEPTS[metric]) {
+  // Look at EVERY tag before choosing. A company may keep an old tag alive with only
+  // comparative (older) periods, so "first tag with data" can return the wrong year.
+  const candidates = CONCEPTS[metric].flatMap((concept, priority) => {
     const raw = data.facts["us-gaap"][concept]?.units["USD"] ?? [];
     // `fy` is the year of the FILING, which also repeats earlier years for comparison.
-    // So: take that year's 10-K, keep full-year periods, pick the one that ends last.
-    const [best] = z
+    return z
       .array(z.looseObject({ form: z.string() }))
       .parse(raw)
       .filter((e) => e.form === "10-K" || e.form === "10-K/A")
       .map((e) => entrySchema.parse(e))
       .filter((e) => e.fy === fiscalYear && isFullYear(e))
-      .sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed));
+      .map((e) => ({ e, concept, priority }));
+  });
+  // Latest period end wins; then the later filing (amendments); then the tag order in CONCEPTS.
+  candidates.sort(
+    (a, b) => b.e.end.localeCompare(a.e.end) || b.e.filed.localeCompare(a.e.filed) || a.priority - b.priority,
+  );
 
-    if (best) {
-      return {
-        ticker: symbol,
-        entityName: data.entityName,
-        metric,
-        fiscalYear,
-        value: best.val,
-        unit: "USD",
-        concept,
-        periodStart: best.start,
-        periodEnd: best.end,
-        form: best.form,
-        filed: best.filed,
-        accessionNumber: best.accn,
-      };
-    }
+  const [pick] = candidates;
+  if (pick) {
+    const { e: best, concept } = pick;
+    return {
+      ticker: symbol,
+      entityName: data.entityName,
+      metric,
+      fiscalYear,
+      value: best.val,
+      unit: "USD",
+      concept,
+      periodStart: best.start,
+      periodEnd: best.end,
+      form: best.form,
+      filed: best.filed,
+      accessionNumber: best.accn,
+    };
   }
   throw new Error(`No annual ${metric} found for ${symbol} in fiscal year ${fiscalYear}.`);
 }

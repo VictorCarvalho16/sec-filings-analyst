@@ -15,7 +15,16 @@ A **learning project**. The owner knows little about SEC filings and is learning
 
 ## Status
 
-**Current: week 2.** Scope not defined yet; ask the owner before implementing anything.
+**Current: week 2.** Scope: one tool `get_xbrl_fact` (SEC Company Facts, annual revenue) plus a manual
+agent loop with `MAX_STEPS` (`src/agent/loop.ts`, `src/tools/getXbrlFact.ts`, `src/commands/ask.ts`).
+Done-criterion: Apple FY2024 revenue equals the XBRL value (391,035,000,000 USD, period ended 2024-09-28).
+
+- Run: `npm run ask -- "What was Apple's revenue in fiscal year 2024?"` (needs `SEC_USER_AGENT` in `.env`).
+  First real run: 2 steps, 1 tool call, correct value, `end_turn`.
+- `npm test` runs offline against fixtures in `test/fixtures`.
+- Fixed: `ask` exits 1 when no tool call succeeded (the model may have answered from memory).
+- Fixed: `get_xbrl_fact` now compares all revenue tags and picks the latest period end, because a stale tag
+  (`Revenues`) can carry only comparative periods under the same `fy`.
 
 Week 1 (code written, `npm run typecheck` passes):
 
