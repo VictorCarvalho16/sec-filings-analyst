@@ -22,6 +22,9 @@ Done-criterion: Apple FY2024 revenue equals the XBRL value (391,035,000,000 USD,
 - Run: `npm run ask -- "What was Apple's revenue in fiscal year 2024?"` (needs `SEC_USER_AGENT` in `.env`).
   First real run: 2 steps, 1 tool call, correct value, `end_turn`.
 - `npm test` runs offline against fixtures in `test/fixtures`.
+- `npm run fetch-sec -- MSFT NVDA WMT JPM` (`scripts/fetch-sec.ts`) refreshes fixtures (Company Facts trimmed to
+  revenue tags, 10-K forms only) and saves each latest 10-K as text in `data/`. Fixture values for MSFT FY2026,
+  NVDA FY2025/2026, WMT FY2026, JPM FY2025 were checked by hand against the 10-K income statements.
 - Fixed: `ask` exits 1 when no tool call succeeded (the model may have answered from memory).
 - Fixed: `get_xbrl_fact` now compares all revenue tags and picks the latest period end, because a stale tag
   (`Revenues`) can carry only comparative periods under the same `fy`.

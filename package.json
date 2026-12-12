@@ -10,7 +10,8 @@
     "ask": "tsx --env-file=.env src/cli.ts ask",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
-    "mcp": "tsx --env-file=.env src/mcp/server.ts"
+    "mcp": "tsx --env-file=.env src/mcp/server.ts",
+    "fetch-sec": "tsx --env-file=.env scripts/fetch-sec.ts"
   },
   "engines": {
     "node": ">=20.6"
