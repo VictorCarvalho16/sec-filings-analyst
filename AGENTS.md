@@ -26,6 +26,13 @@ Done-criterion: Apple FY2024 revenue equals the XBRL value (391,035,000,000 USD,
 - Fixed: `get_xbrl_fact` now compares all revenue tags and picks the latest period end, because a stale tag
   (`Revenues`) can carry only comparative periods under the same `fy`.
 
+MCP server, Phase A (`src/mcp/server.ts`; decisions in `docs/decisions/0001-mcp-server.md`, next steps in `TODO.md`):
+SDK v2 (`@modelcontextprotocol/server` + `/node`), Streamable HTTP, stateless, `127.0.0.1` only, no auth (OAuth is Phase B).
+- Run: `npm run mcp` (port `MCP_PORT`, default 3333), endpoint `http://127.0.0.1:3333/mcp`.
+- `test/mcpServer.test.ts` runs a real HTTP server and the v2 client offline against fixtures.
+- Live check passed: Apple FY2024 = 391,035,000,000 USD, period ended 2024-09-28. Inspector check: passed.
+- Logs go to stderr only. Never `console.log` in the server (habit for stdio, where stdout is the protocol).
+
 Week 1 (code written, `npm run typecheck` passes):
 
 1. Max tokens configuration (`src/config.ts`, env `MAX_OUTPUT_TOKENS`).

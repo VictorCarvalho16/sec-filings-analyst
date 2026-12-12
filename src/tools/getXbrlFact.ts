@@ -3,7 +3,8 @@ import { z } from "zod";
 import { loadSecUserAgent } from "../config.js";
 
 // The schema is used twice: sent to the model as JSON Schema, and used to check what it sends back.
-const inputSchema = z.strictObject({
+// Exported so the MCP server (src/mcp/server.ts) publishes the exact same contract.
+export const inputSchema = z.strictObject({
   ticker: z
     .string()
     .regex(/^[A-Za-z][A-Za-z.-]{0,9}$/)
@@ -18,14 +19,34 @@ const inputSchema = z.strictObject({
 
 const { $schema: _, ...jsonSchema } = z.toJSONSchema(inputSchema);
 
+// What a successful lookup returns. The MCP server advertises it as `outputSchema`, and
+// getXbrlFact() is typed from it, so the code and the published contract cannot drift apart.
+export const outputSchema = z.object({
+  ticker: z.string(),
+  entityName: z.string(),
+  metric: z.enum(["revenue"]),
+  fiscalYear: z.int(),
+  value: z.number().describe("Whole US dollars, not thousands or millions."),
+  unit: z.literal("USD"),
+  concept: z.string().describe("The us-gaap XBRL tag the value came from."),
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  form: z.string(),
+  filed: z.string(),
+  accessionNumber: z.string().describe("SEC id of the source filing."),
+});
+export type XbrlFact = z.infer<typeof outputSchema>;
+
+export const toolDescription =
+  "Look up one annual figure that a US public company reported to the SEC, from the XBRL data " +
+  "of its 10-K annual report. Use it whenever the answer needs a company's revenue for a given " +
+  "fiscal year; do not answer such figures from memory. Returns the value in whole US dollars " +
+  "(not thousands or millions), the period it covers and the source filing. A fiscal year can " +
+  "differ from the calendar year. Annual figures only, no quarters.";
+
 export const getXbrlFactTool: Anthropic.Tool = {
   name: "get_xbrl_fact",
-  description:
-    "Look up one annual figure that a US public company reported to the SEC, from the XBRL data " +
-    "of its 10-K annual report. Use it whenever the answer needs a company's revenue for a given " +
-    "fiscal year; do not answer such figures from memory. Returns the value in whole US dollars " +
-    "(not thousands or millions), the period it covers and the source filing. A fiscal year can " +
-    "differ from the calendar year. Annual figures only, no quarters.",
+  description: toolDescription,
   input_schema: jsonSchema as Anthropic.Tool.InputSchema,
 };
 
@@ -69,7 +90,7 @@ const isFullYear = (e: z.infer<typeof entrySchema>) => {
   return days > 350 && days < 380; // fiscal years are 52 or 53 weeks, or 12 months
 };
 
-export async function getXbrlFact(rawInput: unknown, fetchJson: FetchJson = fetchFromSec) {
+export async function getXbrlFact(rawInput: unknown, fetchJson: FetchJson = fetchFromSec): Promise<XbrlFact> {
   const { ticker, metric, fiscalYear } = inputSchema.parse(rawInput);
   const symbol = ticker.toUpperCase();
 
