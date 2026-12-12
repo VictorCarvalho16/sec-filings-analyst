@@ -1,21 +1,27 @@
-// MCP server exposing get_xbrl_fact over Streamable HTTP. Phase A: localhost only, no auth.
-// Decisions and their reasons: docs/decisions/0001-mcp-server.md
+// MCP server exposing get_xbrl_fact over Streamable HTTP, localhost only, protected by OAuth 2.1.
+// Decisions and their reasons: docs/decisions/0001-mcp-server.md (server), 0002-mcp-oauth.md (auth).
 import { createServer, type Server as HttpServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import {
   McpServer,
   createMcpHandler,
+  getOAuthProtectedResourceMetadataUrl,
   hostHeaderValidationResponse,
   localhostAllowedHostnames,
   localhostAllowedOrigins,
+  oauthMetadataResponse,
   originValidationResponse,
+  requireBearerAuth,
+  type OAuthMetadata,
+  type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
-import { loadSecUserAgent } from "../config.js";
+import { loadMcpConfig, loadSecUserAgent } from "../config.js";
+import { REQUIRED_SCOPE, authkitKeys, createJwtVerifier, fetchAuthServerMetadata } from "./auth.js";
 import { getXbrlFact, inputSchema, outputSchema, toolDescription, type FetchJson } from "../tools/getXbrlFact.js";
 
-// Decision 6, Phase A: bind to loopback only. Not configurable on purpose: exposing the server
-// to the network is a Phase B change (OAuth), not an env var someone flips "just to try".
+// Bind to loopback only. Not configurable on purpose: exposing the server to the network is a
+// deployment phase with its own decision record (0002, decision 6), not an env var to flip "just to try".
 const HOST = "127.0.0.1";
 const MCP_PATH = "/mcp";
 
@@ -56,29 +62,74 @@ export function createXbrlMcpServer(fetchJson?: FetchJson): McpServer {
   return server;
 }
 
-export function createHttpServer(fetchJson?: FetchJson): HttpServer {
+export type AuthOptions = {
+  verifier: OAuthTokenVerifier; // checks each bearer token (src/mcp/auth.ts)
+  resourceUrl: URL; // this server's public URL = the `aud` tokens must carry
+  oauthMetadata: OAuthMetadata; // AuthKit's metadata, re-published for clients that look here
+};
+
+export type HttpServerOptions = {
+  // Required, never defaulted: turning auth off must be written out as `auth: null` (MCP_AUTH=none),
+  // so nobody gets an unprotected server by forgetting a parameter.
+  auth: AuthOptions | null;
+  fetchJson?: FetchJson; // SEC access; tests pass fixtures
+};
+
+export function createHttpServer({ auth, fetchJson }: HttpServerOptions): HttpServer {
   const mcp = createMcpHandler(() => createXbrlMcpServer(fetchJson), {
     onerror: (error) => log(`MCP handler error: ${error.message}`),
   });
+  const oauth = auth ? createOAuthLayer(auth) : null;
 
-  // createMcpHandler does no Host/Origin checks by design. Without them, a web page you visit could
-  // use DNS rebinding to make your browser call this local server. Reject anything not localhost.
-  const guarded = {
-    fetch: async (request: Request) =>
-      hostHeaderValidationResponse(request, localhostAllowedHostnames()) ??
-      originValidationResponse(request, localhostAllowedOrigins()) ??
-      mcp.fetch(request),
+  const handler = {
+    fetch: async (request: Request): Promise<Response> => {
+      // createMcpHandler does no Host/Origin checks by design. Without them, a web page you visit could
+      // use DNS rebinding to make your browser call this local server. Reject anything not localhost.
+      const rejected =
+        hostHeaderValidationResponse(request, localhostAllowedHostnames()) ??
+        originValidationResponse(request, localhostAllowedOrigins());
+      if (rejected) return rejected;
+
+      // Public discovery documents: no token needed, that's how a client learns where to get one.
+      const metadata = oauth?.metadata(request);
+      if (metadata) return metadata;
+
+      if (new URL(request.url).pathname !== MCP_PATH) {
+        return new Response(`Not found. The MCP endpoint is ${MCP_PATH}\n`, { status: 404 });
+      }
+
+      if (!oauth) return mcp.fetch(request); // MCP_AUTH=none
+
+      const authInfo = await oauth.requireToken(request); // a Response means 401/403: send it back as is
+      if (authInfo instanceof Response) {
+        log(`auth refused: HTTP ${authInfo.status} ${authInfo.headers.get("www-authenticate") ?? ""}`);
+        return authInfo;
+      }
+      return mcp.fetch(request, { authInfo });
+    },
   };
-  const nodeHandler = toNodeHandler(guarded, { onerror: (error) => log(`HTTP adapter error: ${error.message}`) });
 
-  return createServer((req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (path !== MCP_PATH) {
-      res.writeHead(404, { "content-type": "text/plain" }).end(`Not found. The MCP endpoint is ${MCP_PATH}\n`);
-      return;
-    }
-    void nodeHandler(req, res);
-  });
+  return createServer(toNodeHandler(handler, { onerror: (error) => log(`HTTP adapter error: ${error.message}`) }));
+}
+
+function createOAuthLayer(auth: AuthOptions) {
+  // The URL clients are told to read when they get a 401: .../.well-known/oauth-protected-resource/mcp
+  const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(auth.resourceUrl);
+  const metadataOptions = {
+    oauthMetadata: auth.oauthMetadata,
+    resourceServerUrl: auth.resourceUrl,
+    scopesSupported: [REQUIRED_SCOPE],
+    resourceName: "SEC filings analyst (XBRL facts)",
+  };
+  return {
+    metadata: (request: Request) => oauthMetadataResponse(request, metadataOptions),
+    requireToken: requireBearerAuth({
+      verifier: auth.verifier,
+      requiredScopes: [REQUIRED_SCOPE], // missing scope -> 403 insufficient_scope
+      resourceMetadataUrl, // advertised in WWW-Authenticate so clients can discover AuthKit
+      expectedResource: auth.resourceUrl, // token audience must be THIS server
+    }),
+  };
 }
 
 // Logs go to stderr: a habit worth keeping, because with stdio transport stdout IS the protocol.
@@ -87,16 +138,33 @@ function log(line: string): void {
 }
 
 async function main(): Promise<void> {
-  loadSecUserAgent(); // fail at startup, not on the first tool call, if SEC_USER_AGENT is missing
-  const port = Number(process.env.MCP_PORT ?? 3333);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid MCP_PORT: ${process.env.MCP_PORT}`);
+  // Fail at startup, not on the first request, when something is missing.
+  loadSecUserAgent();
+  const config = loadMcpConfig();
 
-  const server = createHttpServer();
+  let auth: AuthOptions | null = null;
+  if (config.auth) {
+    const { issuer, resourceUrl } = config.auth;
+    auth = {
+      verifier: createJwtVerifier({ issuer, audience: resourceUrl.href, keys: authkitKeys(issuer) }),
+      resourceUrl,
+      oauthMetadata: await fetchAuthServerMetadata(issuer),
+    };
+  }
+
+  const server = createHttpServer({ auth });
   server.on("error", (err) => {
     log(`server error: ${err.message}`);
     process.exit(1);
   });
-  server.listen(port, HOST, () => log(`listening on http://${HOST}:${port}${MCP_PATH} (localhost only, no auth)`));
+  server.listen(config.port, HOST, () => {
+    log(`listening on http://${HOST}:${config.port}${MCP_PATH} (localhost only)`);
+    if (config.auth) {
+      log(`OAuth: issuer ${config.auth.issuer}, audience ${config.auth.resourceUrl.href}, scope ${REQUIRED_SCOPE}`);
+    } else {
+      log("WARNING: MCP_AUTH=none, NO AUTHENTICATION. Any process on this machine can call the tool. Local testing only.");
+    }
+  });
 }
 
 // Run only when started directly (npm run mcp), not when imported by tests.

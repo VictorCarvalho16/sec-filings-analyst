@@ -31,6 +31,9 @@ SDK v2 (`@modelcontextprotocol/server` + `/node`), Streamable HTTP, stateless, `
 - Run: `npm run mcp` (port `MCP_PORT`, default 3333), endpoint `http://127.0.0.1:3333/mcp`.
 - `test/mcpServer.test.ts` runs a real HTTP server and the v2 client offline against fixtures.
 - Live check passed: Apple FY2024 = 391,035,000,000 USD, period ended 2024-09-28. Inspector check: passed.
+- Phase B (OAuth 2.1 via WorkOS AuthKit, `src/mcp/auth.ts`, `docs/decisions/0002-mcp-oauth.md`): server side done and
+  tested; real Inspector login blocked on the redirect URI. `MCP_AUTH=oauth|none` (default oauth) switches auth off
+  for local testing; `none` logs a warning and stays on 127.0.0.1.
 - Logs go to stderr only. Never `console.log` in the server (habit for stdio, where stdout is the protocol).
 
 Week 1 (code written, `npm run typecheck` passes):

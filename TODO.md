@@ -10,4 +10,13 @@
 - [ ] **Phase B: OAuth 2.1.** Start only after Phase A is confirmed to work well.
   Protect the HTTP server the way the MCP spec defines: protected-resource metadata
   (`/.well-known/oauth-protected-resource`), an authorization server or provider, and token validation
-  on every request. Write a new decision record (0002) before coding.
+  on every request. Decisions: [docs/decisions/0002-mcp-oauth.md](docs/decisions/0002-mcp-oauth.md).
+  - [ ] Owner: WorkOS account, staging environment, AuthKit domain, Resource Indicator for the MCP URL,
+    `xbrl:read` permission, one OAuth application (client ID) with that permission.
+  - [ ] Check the open risks first: localhost Resource Indicator/redirect URI, PKCE on a dashboard app.
+  - [x] Implement: metadata route, bearer check (JWKS, iss, aud, exp, scope), offline tests with test-signed JWTs.
+    Startup against the real AuthKit domain checked: metadata served, 401 challenge correct. (2026-12-12)
+  - [x] `MCP_AUTH=oauth|none` switch (default oauth) so the server is usable locally meanwhile.
+  - [ ] **Blocked:** Inspector login fails with "redirect URI invalid". Compare Inspector redirect URI vs WorkOS
+    app; probe AuthKit for localhost support. Details in 0002, "What happened in the first real login attempt".
+  - [ ] Inspector login flow end to end, then tool call returns Apple FY2024 revenue.
