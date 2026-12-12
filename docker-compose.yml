@@ -1,0 +1,24 @@
+# Local Postgres + pgvector for storing 10-K text chunks and their embeddings.
+# Start: docker compose up -d     Stop: docker compose down     Wipe data: docker compose down -v
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sec}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sec}
+      POSTGRES_DB: ${POSTGRES_DB:-sec_filings}
+    ports:
+      # 127.0.0.1 only: the database is not reachable from other machines on the network.
+      - "127.0.0.1:${PG_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Scripts here run once, only when the data volume is empty (first start).
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

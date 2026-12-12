@@ -41,6 +41,14 @@ SDK v2 (`@modelcontextprotocol/server` + `/node`), Streamable HTTP, stateless, `
   Ambiguous names return the candidates as an error; the tool never guesses.
 - Logs go to stderr only. Never `console.log` in the server (habit for stdio, where stdout is the protocol).
 
+Vector store (`docker-compose.yml`, `db/init/001_schema.sql`): Postgres 17 + pgvector, table `chunks`
+(ticker, fiscal_year, form, section, texto, embedding `vector(1536)`). Checked: container healthy,
+`CREATE EXTENSION vector` works, `\d chunks` matches, wrong-size vector rejected. No Node code uses it yet.
+- Run: `docker compose up -d --wait`; psql: `docker compose exec db psql -U sec -d sec_filings`.
+- 1536 = size of OpenAI `text-embedding-3-small`. Changing the embedding model means changing the column size.
+- Init scripts run only on an empty volume. After editing the schema: `docker compose down -v` (deletes data).
+- Port bound to 127.0.0.1 only; credentials in `.env.example` are dev-only.
+
 Week 1 (code written, `npm run typecheck` passes):
 
 1. Max tokens configuration (`src/config.ts`, env `MAX_OUTPUT_TOKENS`).
