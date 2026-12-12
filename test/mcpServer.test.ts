@@ -99,7 +99,7 @@ test("with a valid token: tools/list publishes get_xbrl_fact with input and outp
   const { tools } = await client.listTools();
   const tool = tools.find((t) => t.name === "get_xbrl_fact");
   assert.ok(tool, "get_xbrl_fact is listed");
-  assert.deepEqual(tool.inputSchema.required?.slice().sort(), ["fiscalYear", "metric", "ticker"]);
+  assert.deepEqual(tool.inputSchema.required?.slice().sort(), ["company", "fiscalYear", "metric"]);
   assert.ok(tool.outputSchema, "outputSchema is advertised");
   await client.close();
 });
@@ -108,7 +108,7 @@ test("with a valid token: tools/call returns Apple FY2024 revenue as structuredC
   const client = await connect(await signToken());
   const result = await client.callTool({
     name: "get_xbrl_fact",
-    arguments: { ticker: "AAPL", metric: "revenue", fiscalYear: 2024 },
+    arguments: { company: "AAPL", metric: "revenue", fiscalYear: 2024 },
   });
   assert.notEqual(result.isError, true);
   const fact = result.structuredContent as { value: number; periodEnd: string; unit: string };
@@ -122,10 +122,10 @@ test("a business failure is a tool result with isError, not a protocol error", a
   const client = await connect(await signToken());
   const result = await client.callTool({
     name: "get_xbrl_fact",
-    arguments: { ticker: "ZZZZ", metric: "revenue", fiscalYear: 2024 },
+    arguments: { company: "ZZZZ", metric: "revenue", fiscalYear: 2024 },
   });
   assert.equal(result.isError, true);
-  assert.match(JSON.stringify(result.content), /Unknown ticker/);
+  assert.match(JSON.stringify(result.content), /No company matches/);
   await client.close();
 });
 
@@ -203,7 +203,7 @@ test("MCP_AUTH=none: /mcp works without a token, and there is no OAuth metadata"
     await client.connect(new StreamableHTTPClientTransport(url)); // no Authorization header
     const result = await client.callTool({
       name: "get_xbrl_fact",
-      arguments: { ticker: "AAPL", metric: "revenue", fiscalYear: 2024 },
+      arguments: { company: "AAPL", metric: "revenue", fiscalYear: 2024 },
     });
     assert.equal((result.structuredContent as { value: number }).value, 391_035_000_000);
     await client.close();
@@ -225,4 +225,15 @@ test("loadMcpConfig: auth is ON by default and needs the AuthKit domain", () => 
 test("loadMcpConfig: MCP_AUTH=none turns auth off; a typo is an error, not 'off'", () => {
   assert.equal(loadMcpConfig({ MCP_AUTH: "none" }).auth, null);
   assert.throws(() => loadMcpConfig({ MCP_AUTH: "off" }), /MCP_AUTH/);
+});
+
+test("over MCP, a company name works: \"APPLE\" resolves to AAPL", async () => {
+  const client = await connect(await signToken());
+  const result = await client.callTool({
+    name: "get_xbrl_fact",
+    arguments: { company: "APPLE", metric: "revenue", fiscalYear: 2024 },
+  });
+  assert.notEqual(result.isError, true);
+  assert.equal((result.structuredContent as { ticker: string }).ticker, "AAPL");
+  await client.close();
 });

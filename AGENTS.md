@@ -37,6 +37,8 @@ SDK v2 (`@modelcontextprotocol/server` + `/node`), Streamable HTTP, stateless, `
 - Phase B (OAuth 2.1 via WorkOS AuthKit, `src/mcp/auth.ts`, `docs/decisions/0002-mcp-oauth.md`): server side done and
   tested; real Inspector login blocked on the redirect URI. `MCP_AUTH=oauth|none` (default oauth) switches auth off
   for local testing; `none` logs a warning and stays on 127.0.0.1.
+- `get_xbrl_fact` input is `company` (ticker or name), not `ticker`: `src/tools/resolveCompany.ts`, decision 0003.
+  Ambiguous names return the candidates as an error; the tool never guesses.
 - Logs go to stderr only. Never `console.log` in the server (habit for stdio, where stdout is the protocol).
 
 Week 1 (code written, `npm run typecheck` passes):

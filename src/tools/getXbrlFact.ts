@@ -1,14 +1,22 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { loadSecUserAgent } from "../config.js";
+import { resolveCompany } from "./resolveCompany.js";
 
 // The schema is used twice: sent to the model as JSON Schema, and used to check what it sends back.
 // Exported so the MCP server (src/mcp/server.ts) publishes the exact same contract.
 export const inputSchema = z.strictObject({
-  ticker: z
+  // Free text, but bounded. It is only compared against the SEC list in memory, never put in a URL
+  // (the URL uses the CIK from the list), so free text cannot reach the SEC as-is.
+  company: z
     .string()
-    .regex(/^[A-Za-z][A-Za-z.-]{0,9}$/)
-    .describe('Stock ticker symbol, e.g. "AAPL" for Apple. Not the company name.'),
+    .trim()
+    .min(1)
+    .max(100)
+    .describe(
+      'The company: its stock ticker (e.g. "AAPL") or its name (e.g. "Apple" or "Apple Inc."). ' +
+        "If a name matches several companies, the tool returns the candidates; call again with one ticker.",
+    ),
   metric: z.enum(["revenue"]).describe("Which figure to look up. Only revenue is supported."),
   fiscalYear: z
     .int()
@@ -55,7 +63,7 @@ const CONCEPTS = {
   revenue: ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"],
 } as const;
 
-const tickersSchema = z.record(z.string(), z.object({ cik_str: z.number(), ticker: z.string() }));
+const tickersSchema = z.record(z.string(), z.object({ cik_str: z.number(), ticker: z.string(), title: z.string() }));
 
 const entrySchema = z.object({
   start: z.string(),
@@ -91,14 +99,13 @@ const isFullYear = (e: z.infer<typeof entrySchema>) => {
 };
 
 export async function getXbrlFact(rawInput: unknown, fetchJson: FetchJson = fetchFromSec): Promise<XbrlFact> {
-  const { ticker, metric, fiscalYear } = inputSchema.parse(rawInput);
-  const symbol = ticker.toUpperCase();
+  const { company: query, metric, fiscalYear } = inputSchema.parse(rawInput);
 
   const tickers = tickersSchema.parse(await fetchJson("https://www.sec.gov/files/company_tickers.json"));
-  const company = Object.values(tickers).find((c) => c.ticker === symbol);
-  if (!company) throw new Error(`Unknown ticker "${symbol}": not in the SEC ticker list.`);
+  const company = resolveCompany(query, Object.values(tickers)); // throws on no match or ambiguity
+  const symbol = company.ticker;
 
-  const cik = String(company.cik_str).padStart(10, "0");
+  const cik = String(company.cik).padStart(10, "0");
   const data = factsSchema.parse(
     await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`),
   );

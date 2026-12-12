@@ -24,23 +24,23 @@ const fromFixtures: FetchJson = async (url) => {
 const ask = (input: object) => getXbrlFact(input, fromFixtures);
 
 test("Apple FY2024 revenue is the XBRL value, not a comparative year", async () => {
-  const fact = await ask({ ticker: "aapl", metric: "revenue", fiscalYear: 2024 });
+  const fact = await ask({ company: "aapl", metric: "revenue", fiscalYear: 2024 });
   assert.equal(fact.value, 391_035_000_000);
   assert.equal(fact.periodEnd, "2024-09-28");
   assert.equal(fact.concept, "RevenueFromContractWithCustomerExcludingAssessedTax");
 });
 
-test("unknown ticker is an error", async () => {
-  await assert.rejects(ask({ ticker: "ZZZZ", metric: "revenue", fiscalYear: 2024 }), /Unknown ticker/);
+test("unknown company is an error", async () => {
+  await assert.rejects(ask({ company: "ZZZZ", metric: "revenue", fiscalYear: 2024 }), /No company matches/);
 });
 
 test("a year with no data is an error", async () => {
-  await assert.rejects(ask({ ticker: "AAPL", metric: "revenue", fiscalYear: 2012 }), /No annual revenue/);
+  await assert.rejects(ask({ company: "AAPL", metric: "revenue", fiscalYear: 2012 }), /No annual revenue/);
 });
 
 test("input outside the schema is rejected", async () => {
-  await assert.rejects(ask({ ticker: "AAPL", metric: "profit", fiscalYear: 2024 }), /metric/);
-  await assert.rejects(ask({ ticker: "AAPL", metric: "revenue", fiscalYear: "2024" }), /fiscalYear/);
+  await assert.rejects(ask({ company: "AAPL", metric: "profit", fiscalYear: 2024 }), /metric/);
+  await assert.rejects(ask({ company: "AAPL", metric: "revenue", fiscalYear: "2024" }), /fiscalYear/);
 });
 
 // Apple's real shape: the FY2024 10-K still lists the OLD tag "Revenues" with fy=2024,
@@ -63,7 +63,7 @@ test("a stale tag with an older period must not beat the tag with the latest per
   const fetchJson: FetchJson = async (url) =>
     url.endsWith("/company_tickers.json") ? load("company-tickers.json") : facts;
 
-  const fact = await getXbrlFact({ ticker: "AAPL", metric: "revenue", fiscalYear: 2024 }, fetchJson);
+  const fact = await getXbrlFact({ company: "AAPL", metric: "revenue", fiscalYear: 2024 }, fetchJson);
   assert.equal(fact.periodEnd, "2024-09-28");
   assert.equal(fact.value, 391_035_000_000);
 });
@@ -84,9 +84,16 @@ const cases = [
 
 for (const c of cases) {
   test(`${c.ticker} FY${c.fiscalYear} revenue matches the 10-K`, async () => {
-    const fact = await ask({ ticker: c.ticker, metric: "revenue", fiscalYear: c.fiscalYear });
+    const fact = await ask({ company: c.ticker, metric: "revenue", fiscalYear: c.fiscalYear });
     assert.equal(fact.value, c.value);
     assert.equal(fact.periodEnd, c.periodEnd);
   });
 }
 
+test("a company name resolves to the same fact as its ticker", async () => {
+  for (const company of ["Apple", "apple inc.", "APPLE"]) {
+    const fact = await ask({ company, metric: "revenue", fiscalYear: 2024 });
+    assert.equal(fact.ticker, "AAPL");
+    assert.equal(fact.value, 391_035_000_000);
+  }
+});
